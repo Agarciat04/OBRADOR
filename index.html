@@ -51,6 +51,24 @@ progress{width:100%;height:18px;accent-color:#d5141a}
 button:disabled{opacity:.5}
 [hidden]{display:none!important}
 #msg{position:fixed;left:16px;right:16px;bottom:16px;background:#111;color:#fff;padding:14px;border-radius:6px;text-align:center}
+:root{--c:#111;--f:#fff}
+body{background:var(--f)}
+.negro,.barraP{background:var(--c);border-color:var(--c)}
+header{border-color:var(--c)}
+nav .sel{border-color:var(--c)}
+dialog.visor{width:98vw;max-width:none;height:96vh;overflow:hidden}
+dialog.visor[open]{display:grid;grid-template-columns:minmax(0,1fr) 290px;grid-template-rows:100%;gap:10px}
+dialog.visor .marco{height:100%;min-height:0}
+.panel{display:flex;flex-direction:column;overflow:auto;min-height:0}
+.panel .big{flex:none}
+.borrarO{margin-top:auto;align-self:flex-end;border:0;color:#999;padding:6px}
+@media(max-width:800px){dialog.visor[open]{grid-template-columns:100%;grid-template-rows:minmax(0,1fr) auto}.panel{max-height:46vh}}
+.cifras{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}
+.cromo{aspect-ratio:1;border:1px solid #ddd;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:2.2rem;background:#fff;color:#111}
+.cromo small{font-size:.7rem;text-align:center}
+.album{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+#ok{flex-direction:column;text-align:center}
+#ok small{font-size:6vmin}
 </style>
 </head>
 <body>
@@ -93,10 +111,7 @@ button:disabled{opacity:.5}
     <button class="link" id="mas" onclick="limite+=100;cargar()">Ver más antiguas</button><br>
     <button class="link" onclick="nuevo()">+ Añadir registro a mano</button>
   </div>
-  <div id="vResumen" hidden>
-    <input type="date" id="dia" onchange="resumen()">
-    <div id="barras"></div>
-  </div>
+  <div id="vResumen" hidden></div>
   <div id="vUsuarios" hidden>
     <div id="usuarios"></div>
     <div class="fila">
@@ -113,7 +128,7 @@ button:disabled{opacity:.5}
 
 <script>
 // PEGA AQUÍ la URL de Apps Script (la que termina en /exec)
-const API = 'https://script.google.com/macros/s/AKfycbzJJCVtbCGfL4fYZe4jVjaTprV-fOfZKGnICUdXeVDFOqkScffz2f6XcgdM3smja8N2/exec';
+const API = 'https://script.google.com/macros/s/AKfycbwwI7bijhoQUfsp34DCCmmlz3TwVc_JsAC-D243WyFKT7Wlaqr1Vkq7bw2JlAfyvhDt/exec';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s || '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
@@ -122,7 +137,6 @@ let codigo = '', datos, foto = '', mini = '', vista = 'Pendientes', reloj, limit
 try { giros = JSON.parse(localStorage.getItem('giros')) || {}; } catch (e) {}
 const minis = {}, fotos = {};
 try { codigo = localStorage.getItem('codigo') || ''; } catch (e) {}
-$('dia').value = new Date().toLocaleDateString('sv-SE');
 
 function aviso(t) {
   $('msg').textContent = t; $('msg').hidden = false;
@@ -162,7 +176,7 @@ async function entrar() {
   if (datos) try { localStorage.setItem('codigo', codigo); } catch (e) {}
 }
 function salir() {
-  codigo = ''; datos = null;
+  codigo = ''; datos = null; ponerTema();
   try { localStorage.removeItem('codigo'); } catch (e) {}
   $('dlg').close(); $('codigo').value = '';
   ['obrador', 'oficina', 'quien'].forEach(i => $(i).hidden = true);
@@ -179,12 +193,15 @@ function pintar() {
   $('nombre').textContent = datos.usuario.nombre;
   $('obrador').hidden = rol !== 'obrador';
   $('oficina').hidden = rol !== 'oficina';
+  let tema; try { tema = localStorage.getItem('tema'); } catch (e) {}
+  const t = TEMAS.find(x => x[0] === tema);
+  ponerTema(rol === 'obrador' && t && datos.stats.total >= t[1] ? tema : 'Clásico');
   if (rol === 'obrador') {
     $('menuO').innerHTML = ['Fotos', 'Resumen', 'Logros'].map(t => `<button class="${t === tab ? 'sel' : ''}" onclick="tab='${t}';pintar()">${t}</button>`).join('');
     $('vFotos').hidden = tab !== 'Fotos';
     $('vLogros').hidden = tab !== 'Logros';
     $('vResumen2').hidden = tab !== 'Resumen';
-    $('vResumen2').innerHTML = grafica(datos.stats.dias);
+    $('vResumen2').innerHTML = resumenEquipo(datos.equipo);
     logros(datos.stats);
     $('nombre').textContent = datos.usuario.nombre + ' ' + '⭐'.repeat([100, 500, 1000].filter(m => datos.stats.total >= m).length);
     const q = $('bObr').value.trim();
@@ -200,6 +217,7 @@ function pintar() {
     .map(([v, n]) => `<button class="${v === vista ? 'sel' : ''}" onclick="ir('${v}')">${v}${n === undefined ? '' : ' (' + n + ')'}</button>`).join('');
   $('vResumen').hidden = vista !== 'Resumen';
   $('vUsuarios').hidden = vista !== 'Usuarios';
+  $('vResumen').innerHTML = resumenEquipo(datos.equipo);
   $('vLista').hidden = vista === 'Resumen' || vista === 'Usuarios';
   const q = $('bOfi').value.trim().toLowerCase();
   const filtradas = datos.envios
@@ -220,16 +238,7 @@ function pintar() {
   $('usuarios').innerHTML = datos.usuarios.map(u => `<div class="fila"><span>${esc(u.Nombre)}: <code>${esc(u.ID)}</code></span>
     <button class="link" onclick="if(confirm('¿Dar de baja?'))llamar('baja',{id:'${esc(u.ID)}'},'Dado de baja')">Dar de baja</button></div>`).join('');
 }
-function ir(v) { vista = v; elegidas = null; pintar(); if (v === 'Resumen') resumen(); }
-async function resumen() {
-  $('barras').textContent = 'Cargando…';
-  try {
-    const r = await api('resumen', { dia: $('dia').value });
-    $('barras').innerHTML = grafica(r.dias) + '<h3>Por persona</h3>' + r.personas.map(([n, v]) =>
-      `<div class="barra"><span>${esc(n)}</span><div><i style="width:${100 * v / r.personas[0][1]}%"></i></div><b>${v}</b></div>`).join('');
-  } catch (e) { fallo(e); }
-}
-
+function ir(v) { vista = v; elegidas = null; pintar(); }
 const hora = s => new Date(s).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
 function porDias(lista, tarjeta) {
   let ultimo = '';
@@ -242,17 +251,46 @@ function porDias(lista, tarjeta) {
     return t + tarjeta(e);
   }).join('');
 }
-function logros(s) {
-  const metas = [100, 500, 1000], n = metas.filter(m => s.total >= m).length, sig = metas[n];
-  $('vLogros').innerHTML = `<div class="logro">${'⭐'.repeat(n) || '☆'}<b>${s.total} fotos en total</b></div>
-    ${sig ? `<p>Te faltan <b>${sig - s.total}</b> para la siguiente estrella</p><progress max="${sig}" value="${s.total}"></progress>` : '<p>¡Tienes todas las estrellas!</p>'}
-    <p class="gris">⭐ 100 fotos · ⭐⭐ 500 · ⭐⭐⭐ 1000</p>`;
+function resumenEquipo(q) {
+  return [['Hoy, entre todos', q.hoy], ['Desde el principio', q.total]].map(([t, c]) => `<h3>${t}</h3><div class="cifras">
+    ${[['Enviadas', c.env], ['Impresas', c.imp], ['Pendientes', c.env - c.imp]].map(([n, v]) => `<div class="card"><div class="num">${v}</div>${n}</div>`).join('')}</div>`).join('');
 }
-function grafica([antes, dia]) {
-  const max = Math.max(antes.env, dia.env, 1);
-  return `<h3>Enviadas: ${dia.env} · Impresas: ${dia.imp} · Pendientes: ${dia.env - dia.imp}</h3>`
-    + [['Día anterior', antes.env], ['Este día', dia.env]].map(([t, v]) =>
-      `<div class="barra"><span>${t}</span><div><i style="width:${100 * v / max}%"></i></div><b>${v}</b></div>`).join('');
+// Premios: un cromo sorpresa cada 5 fotos y temas de color para la app
+const CROMOS = ['🧁 Magdalena', '🍪 Galleta', '🍩 Rosquilla', '🥐 Cruasán', '🍦 Cucurucho', '🍰 Porción', '🍫 Bombón', '🍓 Fresón',
+  '🥧 Tarta', '🍨 Copa helada', '🍮 Flan', '🧇 Gofre', '🍭 Piruleta', '🥨 Lazo', '🍒 Guinda', '🎂 Gran tarta',
+  '👨‍🍳 Maestro', '🦄 Helado mágico', '🐉 Dragón goloso', '👑 Corona del obrador'];
+const TEMAS = [['Clásico', 0, '#111', '#fff'], ['Fresa', 15, '#c2185b', '#fff0f5'], ['Pistacho', 40, '#4c7a2f', '#f3f8ea'],
+  ['Chocolate', 75, '#5d3a26', '#f8efe6'], ['Arándano', 150, '#3f3d99', '#eff0ff'], ['Oro', 300, '#9a7300', '#fff8dc']];
+const cromosDe = total => Math.min(CROMOS.length, Math.floor(total / 5));
+function ponerTema(nombre) {
+  const t = TEMAS.find(x => x[0] === nombre) || TEMAS[0];
+  document.body.style.setProperty('--c', t[2]); document.body.style.setProperty('--f', t[3]);
+}
+function elegirTema(n) { try { localStorage.setItem('tema', n); } catch (e) {} ponerTema(n); }
+function logros(s) {
+  const n = cromosDe(s.total);
+  $('vLogros').innerHTML = (n < CROMOS.length ? `<h3>Próximo cromo sorpresa en ${5 - s.total % 5} fotos</h3><progress max="5" value="${s.total % 5}"></progress>` : '<h3>¡Álbum completo!</h3>')
+    + `<h3>Mi álbum: ${n} de ${CROMOS.length}</h3><div class="album">${CROMOS.map((c, i) => {
+      const [dibujo, ...nom] = c.split(' ');
+      return `<div class="cromo">${i < n ? dibujo : '❓'}<small>${i < n ? nom.join(' ') : ''}</small></div>`;
+    }).join('')}</div><h3>Colores de mi app</h3><div class="album">${TEMAS.map(([t, m, c, f]) => s.total >= m
+      ? `<button style="background:${f};border:3px solid ${c}" onclick="elegirTema('${t}')">${t}</button>`
+      : `<button disabled>🔒 ${m}</button>`).join('')}</div>`;
+}
+function celebrar(html, ms) {
+  $('ok').innerHTML = html; $('ok').hidden = false;
+  return new Promise(r => setTimeout(() => { $('ok').hidden = true; r(); }, ms));
+}
+function borrarMia(id) {
+  if (!confirm('¿Quieres borrar esta foto?')) return;
+  const e = datos.envios.find(x => x.ID === id);
+  $('dlg').className = '';
+  $('dlg').innerHTML = `<h3>¿Seguro? Se borrará esta foto</h3><img class="grande" src="${esc(fotos[id] || e.Mini)}" alt="Foto">
+    <button class="big negro" onclick="$('dlg').close()">No, conservarla</button>
+    <button class="link" onclick="confirmarBorrado('${id}',this)">Sí, borrar definitivamente</button>`;
+}
+async function confirmarBorrado(id, b) {
+  if (await llamar('borrar', { id }, 'Foto borrada', b)) $('dlg').close();
 }
 
 function reducir(img, lado, calidad) {
@@ -286,17 +324,21 @@ async function elegir(input) {
 function limpiar() { cola = []; verCola(); }
 async function enviar(b) {
   b.disabled = $('canc').disabled = true;
-  const total = cola.length;
+  const total = cola.length, antes = cromosDe(datos.stats.total);
   try {
     while (cola.length) {
       b.textContent = total > 1 ? `Enviando ${total - cola.length + 1} de ${total}…` : 'Enviando…';
       await api('enviar', cola[0]);
       cola.shift(); verCola();
     }
-    $('ok').hidden = false; setTimeout(() => $('ok').hidden = true, 1000);
+    await celebrar('✓', 1000);
   } catch (e) { fallo(e); }
   b.disabled = $('canc').disabled = false; b.textContent = 'Enviar';
-  cargar();
+  await cargar();
+  if (datos && cromosDe(datos.stats.total) > antes) {
+    const [dibujo, ...nom] = CROMOS[cromosDe(datos.stats.total) - 1].split(' ');
+    celebrar(`${dibujo}<small>¡Nuevo cromo!<br>${nom.join(' ')}</small>`, 2500);
+  }
 }
 
 // Visor: rueda para ampliar, arrastrar para mover, doble clic para alternar
@@ -332,16 +374,17 @@ async function detalle(id) {
   const pend = e.Estado === 'Pendiente';
   actual = id;
   $('dlg').className = 'visor';
-  $('dlg').innerHTML = `<div class="marco" tabindex="0" autofocus>${e.FotoID ? `<img draggable="false" src="${esc(fotos[id] || e.Mini)}" alt="Foto">` : 'Sin foto'}</div>
-    <div class="fila"><button onclick="document.querySelector('.marco').girar?.()">⟳ Girar</button>` + (ofi ? `
-    <button onclick="mover(-1)">‹ Anterior</button><button onclick="mover(1)">Siguiente ›</button></div>
-    <div class="gris">${esc(e.Nombre)}, ${fecha(e.Fecha)}</div>
-    <div class="fila"><input id="fT" inputmode="numeric" placeholder="Nº de plantilla" value="${esc(e.Titulo)}">
-    <button class="verde" onclick="guardar('${id}','${pend ? 'Impresa' : 'Pendiente'}',this)">${pend ? '✓ Impresa y siguiente' : 'Volver a pendiente'}</button></div>
-    <details><summary>Nota</summary><textarea id="fN">${esc(e.Nota)}</textarea></details>
-    <div class="fila"><button onclick="guardar('${id}','',this)">Guardar</button>
-    <button onclick="borrar('${id}',this)">Borrar</button><button onclick="$('dlg').close()">Cerrar</button></div>`
-    : `<button onclick="$('dlg').close()">Cerrar</button></div>${numero(e)}`);
+  $('dlg').innerHTML = `<div class="marco" tabindex="0" autofocus>${e.FotoID ? `<img draggable="false" src="${esc(fotos[id] || e.Mini)}" alt="Foto">` : 'Sin foto'}</div><div class="panel">` + (ofi ? `
+    <div><b>${esc(e.Nombre)}</b> <span class="gris">${fecha(e.Fecha)}</span></div>
+    <input id="fT" inputmode="numeric" placeholder="Nº de plantilla" value="${esc(e.Titulo)}">
+    <button class="big verde" onclick="guardar('${id}','${pend ? 'Impresa' : 'Pendiente'}',this)">${pend ? '✓ Impresa y siguiente' : 'Volver a pendiente'}</button>
+    <div class="fila"><button onclick="mover(-1)">‹ Anterior</button><button onclick="mover(1)">Siguiente ›</button></div>
+    <div class="fila"><button onclick="document.querySelector('.marco').girar?.()">⟳ Girar</button><button onclick="guardar('${id}','',this)">Guardar</button></div>
+    <div class="fila"><button onclick="borrar('${id}',this)">Borrar</button><button onclick="$('dlg').close()">Cerrar</button></div>
+    <details><summary>Nota</summary><textarea id="fN">${esc(e.Nota)}</textarea></details>`
+    : `${numero(e)}<button class="big negro" onclick="$('dlg').close()">Cerrar</button>
+    <button class="big" onclick="document.querySelector('.marco').girar?.()">⟳ Girar</button>
+    ${pend ? `<button class="borrarO" onclick="borrarMia('${id}')">🗑 Borrar</button>` : ''}`) + '</div>';
   if (!$('dlg').open) $('dlg').showModal();
   document.querySelector('.marco').focus();
   visor(id);
