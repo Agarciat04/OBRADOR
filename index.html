@@ -13,9 +13,9 @@ header,main{max-width:1000px;margin:auto;padding:12px 16px}
 .estrecho{max-width:520px}
 header{display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #111}
 header img{height:72px}
-button,input,textarea,.btn{font:inherit;border:1px solid #bbb;border-radius:6px;padding:12px;background:#fff;color:#111}
+button,input,textarea,select,.btn{font:inherit;border:1px solid #bbb;border-radius:6px;padding:12px;background:#fff;color:#111}
 button,.btn{cursor:pointer;font-weight:700;text-align:center}
-input,textarea{width:100%}
+input,textarea,select{width:100%}
 .link{border:0;color:#666;font-weight:400;padding:4px}
 .big{display:block;width:100%;font-size:1.15rem;padding:18px;margin:10px 0}
 .negro{background:#111;border-color:#111;color:#fff}
@@ -35,7 +35,17 @@ nav .sel{border-color:#d5141a}
 .fila{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
 .fila>*{flex:1}
 img.grande{max-width:100%;max-height:55vh;display:block;margin:8px auto}
-dialog{border:0;border-radius:10px;width:min(640px,94vw);max-height:94vh}
+dialog{border:0;border-radius:10px;width:min(520px,94vw);max-height:96vh}
+dialog.visor{width:98vw;max-width:1200px;padding:8px}
+.marco{height:68vh;overflow:auto;background:#f2f2f2;cursor:zoom-in}
+.marco img{width:100%;height:100%;object-fit:contain}
+.marco.zoom{cursor:zoom-out}
+.marco.zoom img{width:260%;height:auto}
+.dia{grid-column:1/-1;margin:10px 0 0;border-bottom:1px solid #111;text-transform:capitalize}
+.logro{border:1px solid #ddd;border-radius:8px;padding:12px;text-align:center;font-size:2.4rem}
+.logro b{display:block;font-size:1rem}
+.logro.no{filter:grayscale(1);opacity:.3}
+progress{width:100%;height:18px;accent-color:#d5141a}
 button:disabled{opacity:.5}
 [hidden]{display:none!important}
 #msg{position:fixed;left:16px;right:16px;bottom:16px;background:#111;color:#fff;padding:14px;border-radius:6px;text-align:center}
@@ -53,6 +63,9 @@ button:disabled{opacity:.5}
 </main>
 
 <main id="obrador" class="estrecho" hidden>
+  <nav id="menuO"></nav>
+  <div id="vLogros" hidden></div>
+  <div id="vFotos">
   <div id="subir">
     <label class="btn big negro">📷 Hacer foto<input type="file" accept="image/*" capture="environment" hidden onchange="elegir(this)"></label>
     <label class="btn big">Galería<input type="file" accept="image/*" hidden onchange="elegir(this)"></label>
@@ -64,6 +77,7 @@ button:disabled{opacity:.5}
   </div>
   <input id="bObr" inputmode="numeric" placeholder="🔍 Buscar número" oninput="pintar()">
   <div class="rejilla" id="mios"></div>
+  </div>
 </main>
 
 <main id="oficina" hidden>
@@ -71,6 +85,7 @@ button:disabled{opacity:.5}
   <div id="vLista">
     <input id="bOfi" placeholder="🔍 Buscar número o persona" oninput="pintar()">
     <div class="rejilla" id="lista"></div>
+    <button class="link" id="mas" onclick="limite+=100;cargar()">Ver más antiguas</button><br>
     <button class="link" onclick="nuevo()">+ Añadir registro a mano</button>
   </div>
   <div id="vResumen" hidden>
@@ -92,12 +107,13 @@ button:disabled{opacity:.5}
 
 <script>
 // PEGA AQUÍ la URL de Apps Script (la que termina en /exec)
-const API = 'https://script.google.com/macros/s/AKfycbwC9CPhvh9FEHCYWbtD-o-3Ri_3DKf-JBnDv7h6R52Uk6IgK5N6ZA2Y27pS2V2vsqZ1/exec';
+const API = 'https://script.google.com/macros/s/AKfycbwZGv7jdPqMpoHK-XoJA8z0nrMJP4Vi8Ks3mFJwhYK_dVZd0rJ_Qwcz7I-k_aDWql4L/exec';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s || '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const fecha = s => new Date(s).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-let codigo = '', datos, foto = '', mini = '', vista = 'Pendientes', reloj;
+let codigo = '', datos, foto = '', mini = '', vista = 'Pendientes', reloj, limite = 60, tab = 'Fotos', nueva = {};
+const minis = {}, fotos = {};
 try { codigo = localStorage.getItem('codigo') || ''; } catch (e) {}
 $('dia').value = new Date().toLocaleDateString('sv-SE');
 
@@ -127,7 +143,11 @@ async function llamar(accion, d, texto, boton) {
   finally { if (boton) boton.disabled = false; }
 }
 async function cargar() {
-  try { datos = await api('datos'); pintar(); } catch (e) { fallo(e); }
+  try {
+    const r = await api('datos', { tengo: Object.keys(minis), limite });
+    r.envios.forEach(e => { if (e.Mini) minis[e.ID] = e.Mini; else e.Mini = minis[e.ID] || ''; });
+    datos = r; pintar();
+  } catch (e) { fallo(e); }
 }
 async function entrar() {
   codigo = $('codigo').value.trim().toUpperCase();
@@ -153,13 +173,17 @@ function pintar() {
   $('obrador').hidden = rol !== 'obrador';
   $('oficina').hidden = rol !== 'oficina';
   if (rol === 'obrador') {
+    $('menuO').innerHTML = ['Fotos', 'Logros'].map(t => `<button class="${t === tab ? 'sel' : ''}" onclick="tab='${t}';pintar()">${t}</button>`).join('');
+    $('vFotos').hidden = tab !== 'Fotos';
+    $('vLogros').hidden = tab !== 'Logros';
+    logros(datos.stats);
     const q = $('bObr').value.trim();
-    $('mios').innerHTML = datos.envios.filter(e => !q || e.Titulo.includes(q)).map(e => `<div class="card ${e.Aviso ? 'ya' : ''}">
-      ${miniatura(e)}${numero(e)}<div class="gris">${fecha(e.Fecha)}${e.Visto ? ' · visto' : ''}</div>
+    $('mios').innerHTML = porDias(datos.envios.filter(e => !q || e.Titulo.includes(q)), e => `<div class="card ${e.Aviso ? 'ya' : ''}">
+      ${miniatura(e)}${numero(e)}<div class="gris">${hora(e.Fecha)}${e.Visto ? ' · visto' : ''}</div>
       ${e.Estado !== 'Pendiente' ? '<div class="ok">✓ Etiqueta impresa</div>'
         : e.Aviso ? '<b>Pedida a oficina</b>'
         : `<button onclick="llamar('avisar',{id:'${e.ID}'},'Oficina avisada',this)">La necesito ya</button>`}
-    </div>`).join('') || '<p class="gris">No hay fotos.</p>';
+    </div>`) || '<p class="gris">No hay fotos.</p>';
     return;
   }
   $('menu').innerHTML = [['Pendientes', datos.cont.pend], ['Impresas', datos.cont.imp], ['Resumen'], ['Usuarios']]
@@ -168,13 +192,16 @@ function pintar() {
   $('vUsuarios').hidden = vista !== 'Usuarios';
   $('vLista').hidden = vista === 'Resumen' || vista === 'Usuarios';
   const q = $('bOfi').value.trim().toLowerCase();
-  $('lista').innerHTML = datos.envios
+  const filtradas = datos.envios
     .filter(e => (e.Estado === 'Pendiente') === (vista === 'Pendientes'))
-    .filter(e => (e.Titulo + ' ' + e.Nombre).toLowerCase().includes(q))
-    .map(e => `<div class="card ${e.Aviso ? 'ya' : ''}">
-      ${e.Aviso ? '<b>⚠️ LA NECESITAN YA</b>' : ''}${miniatura(e)}${numero(e)}
-      <div><b>${esc(e.Nombre)}</b><div class="gris">${fecha(e.Fecha)}</div></div>
-      <button onclick="detalle('${e.ID}')">Ver detalle</button></div>`).join('') || '<p class="gris">No hay nada aquí.</p>';
+    .filter(e => (e.Titulo + ' ' + e.Nombre).toLowerCase().includes(q));
+  const tarjeta = e => `<div class="card ${e.Aviso ? 'ya' : ''}">${miniatura(e)}${numero(e)}
+    <div><b>${esc(e.Nombre)}</b><div class="gris">${fecha(e.Fecha)}</div></div>
+    <button onclick="detalle('${e.ID}')">Ver detalle</button></div>`;
+  const ya = filtradas.filter(e => e.Aviso);
+  $('lista').innerHTML = (ya.length ? '<h3 class="dia">⚠️ La necesitan ya</h3>' + ya.map(tarjeta).join('') : '')
+    + porDias(filtradas.filter(e => !e.Aviso), tarjeta) || '<p class="gris">No hay nada aquí.</p>';
+  $('mas').hidden = vista !== 'Impresas' || datos.cont.imp <= limite;
   $('usuarios').innerHTML = datos.usuarios.map(u => `<div class="fila"><span>${esc(u.Nombre)}: <code>${esc(u.ID)}</code></span>
     <button class="link" onclick="if(confirm('¿Dar de baja?'))llamar('baja',{id:'${esc(u.ID)}'},'Dado de baja')">Dar de baja</button></div>`).join('');
 }
@@ -189,6 +216,27 @@ async function resumen() {
   } catch (e) { fallo(e); }
 }
 
+const hora = s => new Date(s).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' });
+function porDias(lista, tarjeta) {
+  let ultimo = '';
+  const hoy = new Date().toDateString(), ayer = new Date(Date.now() - 864e5).toDateString();
+  return lista.map(e => {
+    const f = new Date(e.Fecha), d = f.toDateString();
+    const t = d === ultimo ? '' : `<h3 class="dia">${d === hoy ? 'Hoy' : d === ayer ? 'Ayer'
+      : f.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' })}</h3>`;
+    ultimo = d;
+    return t + tarjeta(e);
+  }).join('');
+}
+function logros(s) {
+  const metas = [[1, '🧁'], [10, '🍪'], [50, '🍩'], [100, '🍰'], [150, '🎂'], [250, '🏅'], [500, '🏆'], [1000, '👑']];
+  const sig = metas.find(m => s.total < m[0]);
+  $('vLogros').innerHTML = `<div class="rejilla">${[['Hoy', s.hoy], ['Últimos 7 días', s.semana], ['Total', s.total], ['Impresas', s.impresas]]
+    .map(x => `<div class="card"><div class="num">${x[1]}</div>${x[0]}</div>`).join('')}</div>
+    ${sig ? `<p>Te faltan <b>${sig[0] - s.total}</b> para ${sig[1]}</p><progress max="${sig[0]}" value="${s.total}"></progress>` : ''}
+    <div class="rejilla">${metas.map(m => `<div class="logro ${s.total < m[0] ? 'no' : ''}">${m[1]}<b>${m[0]} fotos</b></div>`).join('')}</div>`;
+}
+
 function reducir(img, lado, calidad) {
   const k = Math.min(1, lado / Math.max(img.width, img.height));
   const c = document.createElement('canvas');
@@ -196,17 +244,23 @@ function reducir(img, lado, calidad) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', calidad);
 }
-function elegir(input) {
-  const file = input.files[0];
-  if (!file) return;
-  const img = new Image(), url = URL.createObjectURL(file);
-  img.onload = () => {
-    foto = reducir(img, 1280, .7); mini = reducir(img, 240, .6);
-    URL.revokeObjectURL(url);
+function preparar(file) {
+  return new Promise((ok, ko) => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      ok({ foto: reducir(img, 2000, .82), mini: reducir(img, 320, .6) });
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => ko(new Error('No se pudo leer la foto'));
+    img.src = url;
+  });
+}
+async function elegir(input) {
+  if (!input.files[0]) return;
+  try {
+    ({ foto, mini } = await preparar(input.files[0]));
     $('previa').src = foto; $('confirmar').hidden = false; $('subir').hidden = true;
-  };
-  img.onerror = () => fallo(new Error('No se pudo leer la foto'));
-  img.src = url;
+  } catch (e) { fallo(e); }
 }
 function limpiar() {
   foto = mini = '';
@@ -221,19 +275,23 @@ async function enviar(b) {
 async function detalle(id) {
   const e = datos.envios.find(x => x.ID === id), ofi = datos.usuario.rol === 'oficina';
   const pend = e.Estado === 'Pendiente';
-  $('dlg').innerHTML = `<div id="fF">${e.FotoID ? 'Cargando foto…' : 'Sin foto'}</div>` + (ofi ? `
-    <div class="gris">${esc(e.Nombre)}, ${fecha(e.Fecha)}</div>
-    <input id="fT" class="num" inputmode="numeric" placeholder="Nº de plantilla" value="${esc(e.Titulo)}">
-    <div class="fila"><textarea id="fN" placeholder="Nota interna">${esc(e.Nota)}</textarea></div>
-    <button class="big verde" onclick="guardar('${id}','${pend ? 'Impresa' : 'Pendiente'}',this)">${pend ? '✓ Etiqueta impresa' : 'Volver a pendiente'}</button>
+  $('dlg').className = 'visor';
+  $('dlg').innerHTML = `<div class="marco" data-id="${id}" onclick="this.classList.toggle('zoom')">
+    ${e.FotoID ? `<img src="${esc(fotos[id] || e.Mini)}" alt="Foto">` : 'Sin foto'}</div>
+    <div class="gris">${esc(e.Nombre)}, ${fecha(e.Fecha)}. Toca la foto para ampliar.</div>` + (ofi ? `
+    <div class="fila"><input id="fT" inputmode="numeric" placeholder="Nº de plantilla" value="${esc(e.Titulo)}">
+    <button class="verde" onclick="guardar('${id}','${pend ? 'Impresa' : 'Pendiente'}',this)">${pend ? '✓ Etiqueta impresa' : 'Volver a pendiente'}</button></div>
+    <details><summary>Nota</summary><textarea id="fN">${esc(e.Nota)}</textarea></details>
     <div class="fila"><button onclick="guardar('${id}','',this)">Guardar</button>
     <button onclick="borrar('${id}',this)">Borrar</button><button onclick="$('dlg').close()">Cerrar</button></div>`
     : `${numero(e)}<button class="big" onclick="$('dlg').close()">Cerrar</button>`);
   $('dlg').showModal();
   try {
-    const src = e.FotoID && await api('foto', { id });
-    const caja = $('fF');
-    if (src && caja) caja.innerHTML = `<img class="grande" src="${src}" alt="Foto">`;
+    if (e.FotoID && !fotos[id]) {
+      fotos[id] = await api('foto', { id });
+      const img = document.querySelector(`.marco[data-id="${id}"] img`);
+      if (img) img.src = fotos[id];
+    }
     if (ofi && !e.Visto) await api('visto', { id });
   } catch (err) { fallo(err); }
 }
@@ -244,12 +302,24 @@ async function borrar(id, b) {
   if (confirm('¿Borrar este registro y su foto?') && await llamar('borrar', { id }, 'Borrado', b)) $('dlg').close();
 }
 function nuevo() {
-  $('dlg').innerHTML = `<input id="fT" placeholder="Nº de plantilla"><div class="fila"><textarea id="fN" placeholder="Nota interna"></textarea></div>
+  nueva = {};
+  $('dlg').className = '';
+  $('dlg').innerHTML = `<label class="btn big">📷 Añadir foto<input type="file" accept="image/*" hidden onchange="fotoNueva(this)"></label>
+    <img id="nImg" class="grande" hidden alt="Foto elegida">
+    <div class="fila"><select id="fP"><option value="">Para: oficina</option>${datos.usuarios.map(u => `<option value="${esc(u.ID)}">Para: ${esc(u.Nombre)}</option>`).join('')}</select></div>
+    <input id="fT" inputmode="numeric" placeholder="Nº de plantilla">
+    <div class="fila"><textarea id="fN" placeholder="Nota interna"></textarea></div>
     <div class="fila"><button class="negro" onclick="crear(this)">Crear</button><button onclick="$('dlg').close()">Cancelar</button></div>`;
   $('dlg').showModal();
 }
+async function fotoNueva(input) {
+  if (!input.files[0]) return;
+  try { nueva = await preparar(input.files[0]); $('nImg').src = nueva.foto; $('nImg').hidden = false; }
+  catch (e) { fallo(e); }
+}
 async function crear(b) {
-  if (await llamar('crear', { numero: $('fT').value.trim(), nota: $('fN').value }, 'Creado', b)) $('dlg').close();
+  const d = { ...nueva, para: $('fP').value, numero: $('fT').value.trim(), nota: $('fN').value };
+  if (await llamar('crear', d, 'Creado', b)) $('dlg').close();
 }
 async function alta(b) {
   if (await llamar('alta', { nombre: $('uNom').value.trim(), id: $('uId').value }, 'Usuario creado', b))
