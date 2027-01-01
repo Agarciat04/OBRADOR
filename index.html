@@ -37,10 +37,12 @@ nav .sel{border-color:#d5141a}
 img.grande{max-width:100%;max-height:55vh;display:block;margin:8px auto}
 dialog{border:0;border-radius:10px;width:min(520px,94vw);max-height:96vh}
 dialog.visor{width:98vw;max-width:1200px;padding:8px}
-.marco{height:68vh;overflow:auto;background:#f2f2f2;cursor:zoom-in}
-.marco img{width:100%;height:100%;object-fit:contain}
-.marco.zoom{cursor:zoom-out}
-.marco.zoom img{width:260%;height:auto}
+.marco{height:68vh;position:relative;overflow:hidden;background:#f2f2f2;touch-action:none;cursor:grab}
+.marco img{position:absolute;left:50%;top:50%;object-fit:contain;max-width:none;user-select:none}
+.card.elegida{outline:4px solid #17703a}
+#ok{position:fixed;inset:0;z-index:9;background:#17703a;color:#fff;display:flex;align-items:center;justify-content:center;font-size:40vmin}
+.previas{display:grid;grid-template-columns:repeat(auto-fill,minmax(90px,1fr));gap:6px}
+.previas img{width:100%;height:90px;object-fit:cover}
 .dia{grid-column:1/-1;margin:10px 0 0;border-bottom:1px solid #111;text-transform:capitalize}
 .logro{border:1px solid #ddd;border-radius:8px;padding:12px;text-align:center;font-size:2.4rem}
 .logro b{display:block;font-size:1rem}
@@ -64,16 +66,17 @@ button:disabled{opacity:.5}
 
 <main id="obrador" class="estrecho" hidden>
   <nav id="menuO"></nav>
+  <div id="vResumen2" hidden></div>
   <div id="vLogros" hidden></div>
   <div id="vFotos">
   <div id="subir">
     <label class="btn big negro">📷 Hacer foto<input type="file" accept="image/*" capture="environment" hidden onchange="elegir(this)"></label>
-    <label class="btn big">Galería<input type="file" accept="image/*" hidden onchange="elegir(this)"></label>
+    <label class="btn big">Galería (una o varias)<input type="file" accept="image/*" multiple hidden onchange="elegir(this)"></label>
   </div>
   <div id="confirmar" hidden>
-    <img id="previa" class="grande" alt="Foto elegida">
+    <div id="previas" class="previas"></div>
     <button class="big verde" onclick="enviar(this)">Enviar</button>
-    <button class="big" onclick="limpiar()">Cancelar</button>
+    <button class="big" onclick="limpiar()" id="canc">Cancelar</button>
   </div>
   <input id="bObr" inputmode="numeric" placeholder="🔍 Buscar número" oninput="pintar()">
   <div class="rejilla" id="mios"></div>
@@ -84,7 +87,9 @@ button:disabled{opacity:.5}
   <nav id="menu"></nav>
   <div id="vLista">
     <input id="bOfi" placeholder="🔍 Buscar número o persona" oninput="pintar()">
+    <div class="fila" id="barraSel"></div>
     <div class="rejilla" id="lista"></div>
+    <input type="date" id="bDia" onchange="cargar()" hidden>
     <button class="link" id="mas" onclick="limite+=100;cargar()">Ver más antiguas</button><br>
     <button class="link" onclick="nuevo()">+ Añadir registro a mano</button>
   </div>
@@ -104,15 +109,17 @@ button:disabled{opacity:.5}
 
 <dialog id="dlg"></dialog>
 <div id="msg" hidden></div>
+<div id="ok" hidden>✓</div>
 
 <script>
 // PEGA AQUÍ la URL de Apps Script (la que termina en /exec)
-const API = 'https://script.google.com/macros/s/AKfycbwZGv7jdPqMpoHK-XoJA8z0nrMJP4Vi8Ks3mFJwhYK_dVZd0rJ_Qwcz7I-k_aDWql4L/exec';
+const API = 'https://script.google.com/macros/s/AKfycbzJJCVtbCGfL4fYZe4jVjaTprV-fOfZKGnICUdXeVDFOqkScffz2f6XcgdM3smja8N2/exec';
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s || '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
 const fecha = s => new Date(s).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-let codigo = '', datos, foto = '', mini = '', vista = 'Pendientes', reloj, limite = 60, tab = 'Fotos', nueva = {};
+let codigo = '', datos, foto = '', mini = '', vista = 'Pendientes', reloj, limite = 60, tab = 'Fotos', nueva = {}, cola = [], actual, orden = [], elegidas = null, giros = {};
+try { giros = JSON.parse(localStorage.getItem('giros')) || {}; } catch (e) {}
 const minis = {}, fotos = {};
 try { codigo = localStorage.getItem('codigo') || ''; } catch (e) {}
 $('dia').value = new Date().toLocaleDateString('sv-SE');
@@ -144,7 +151,7 @@ async function llamar(accion, d, texto, boton) {
 }
 async function cargar() {
   try {
-    const r = await api('datos', { tengo: Object.keys(minis), limite });
+    const r = await api('datos', { tengo: Object.keys(minis), limite, dia: $('bDia').value });
     r.envios.forEach(e => { if (e.Mini) minis[e.ID] = e.Mini; else e.Mini = minis[e.ID] || ''; });
     datos = r; pintar();
   } catch (e) { fallo(e); }
@@ -161,8 +168,8 @@ function salir() {
   ['obrador', 'oficina', 'quien'].forEach(i => $(i).hidden = true);
   $('login').hidden = false;
 }
-const miniatura = e => e.Mini ? `<img src="${esc(e.Mini)}" alt="Foto" onclick="detalle('${e.ID}')">`
-  : `<div class="sinfoto" onclick="detalle('${e.ID}')"></div>`;
+const miniatura = e => e.Mini ? `<img src="${esc(e.Mini)}" alt="Foto" onclick="tocar('${e.ID}')">`
+  : `<div class="sinfoto" onclick="tocar('${e.ID}')"></div>`;
 const numero = e => e.Titulo ? `<div class="num">${esc(e.Titulo)}</div>` : '<div class="gris">Sin número</div>';
 
 function pintar() {
@@ -173,10 +180,13 @@ function pintar() {
   $('obrador').hidden = rol !== 'obrador';
   $('oficina').hidden = rol !== 'oficina';
   if (rol === 'obrador') {
-    $('menuO').innerHTML = ['Fotos', 'Logros'].map(t => `<button class="${t === tab ? 'sel' : ''}" onclick="tab='${t}';pintar()">${t}</button>`).join('');
+    $('menuO').innerHTML = ['Fotos', 'Resumen', 'Logros'].map(t => `<button class="${t === tab ? 'sel' : ''}" onclick="tab='${t}';pintar()">${t}</button>`).join('');
     $('vFotos').hidden = tab !== 'Fotos';
     $('vLogros').hidden = tab !== 'Logros';
+    $('vResumen2').hidden = tab !== 'Resumen';
+    $('vResumen2').innerHTML = grafica(datos.stats.dias);
     logros(datos.stats);
+    $('nombre').textContent = datos.usuario.nombre + ' ' + '⭐'.repeat([100, 500, 1000].filter(m => datos.stats.total >= m).length);
     const q = $('bObr').value.trim();
     $('mios').innerHTML = porDias(datos.envios.filter(e => !q || e.Titulo.includes(q)), e => `<div class="card ${e.Aviso ? 'ya' : ''}">
       ${miniatura(e)}${numero(e)}<div class="gris">${hora(e.Fecha)}${e.Visto ? ' · visto' : ''}</div>
@@ -195,24 +205,28 @@ function pintar() {
   const filtradas = datos.envios
     .filter(e => (e.Estado === 'Pendiente') === (vista === 'Pendientes'))
     .filter(e => (e.Titulo + ' ' + e.Nombre).toLowerCase().includes(q));
-  const tarjeta = e => `<div class="card ${e.Aviso ? 'ya' : ''}">${miniatura(e)}${numero(e)}
+  const tarjeta = e => `<div class="card ${e.Aviso ? 'ya' : ''} ${elegidas?.has(e.ID) ? 'elegida' : ''}">${miniatura(e)}${numero(e)}
     <div><b>${esc(e.Nombre)}</b><div class="gris">${fecha(e.Fecha)}</div></div>
-    <button onclick="detalle('${e.ID}')">Ver detalle</button></div>`;
+    <button onclick="tocar('${e.ID}')">${elegidas ? (elegidas.has(e.ID) ? '✓ Elegida' : 'Elegir') : 'Ver detalle'}</button></div>`;
   const ya = filtradas.filter(e => e.Aviso);
   $('lista').innerHTML = (ya.length ? '<h3 class="dia">⚠️ La necesitan ya</h3>' + ya.map(tarjeta).join('') : '')
     + porDias(filtradas.filter(e => !e.Aviso), tarjeta) || '<p class="gris">No hay nada aquí.</p>';
+  orden = [...ya, ...filtradas.filter(e => !e.Aviso)].map(e => e.ID);
+  $('barraSel').innerHTML = vista !== 'Pendientes' ? '' : elegidas
+    ? `<button class="verde" onclick="marcarVarias(this)" ${elegidas.size ? '' : 'disabled'}>✓ Marcar ${elegidas.size} impresas</button><button onclick="elegidas=null;pintar()">Cancelar</button>`
+    : '<button onclick="elegidas=new Set();pintar()">Seleccionar varias</button>';
+  $('bDia').hidden = vista !== 'Impresas';
   $('mas').hidden = vista !== 'Impresas' || datos.cont.imp <= limite;
   $('usuarios').innerHTML = datos.usuarios.map(u => `<div class="fila"><span>${esc(u.Nombre)}: <code>${esc(u.ID)}</code></span>
     <button class="link" onclick="if(confirm('¿Dar de baja?'))llamar('baja',{id:'${esc(u.ID)}'},'Dado de baja')">Dar de baja</button></div>`).join('');
 }
-function ir(v) { vista = v; pintar(); if (v === 'Resumen') resumen(); }
+function ir(v) { vista = v; elegidas = null; pintar(); if (v === 'Resumen') resumen(); }
 async function resumen() {
   $('barras').textContent = 'Cargando…';
   try {
     const r = await api('resumen', { dia: $('dia').value });
-    const total = r.reduce((s, x) => s + x[1], 0);
-    $('barras').innerHTML = `<h2>${total} fotos</h2>` + r.map(([n, v]) =>
-      `<div class="barra"><span>${esc(n)}</span><div><i style="width:${100 * v / r[0][1]}%"></i></div><b>${v}</b></div>`).join('');
+    $('barras').innerHTML = grafica(r.dias) + '<h3>Por persona</h3>' + r.personas.map(([n, v]) =>
+      `<div class="barra"><span>${esc(n)}</span><div><i style="width:${100 * v / r.personas[0][1]}%"></i></div><b>${v}</b></div>`).join('');
   } catch (e) { fallo(e); }
 }
 
@@ -229,12 +243,16 @@ function porDias(lista, tarjeta) {
   }).join('');
 }
 function logros(s) {
-  const metas = [[1, '🧁'], [10, '🍪'], [50, '🍩'], [100, '🍰'], [150, '🎂'], [250, '🏅'], [500, '🏆'], [1000, '👑']];
-  const sig = metas.find(m => s.total < m[0]);
-  $('vLogros').innerHTML = `<div class="rejilla">${[['Hoy', s.hoy], ['Últimos 7 días', s.semana], ['Total', s.total], ['Impresas', s.impresas]]
-    .map(x => `<div class="card"><div class="num">${x[1]}</div>${x[0]}</div>`).join('')}</div>
-    ${sig ? `<p>Te faltan <b>${sig[0] - s.total}</b> para ${sig[1]}</p><progress max="${sig[0]}" value="${s.total}"></progress>` : ''}
-    <div class="rejilla">${metas.map(m => `<div class="logro ${s.total < m[0] ? 'no' : ''}">${m[1]}<b>${m[0]} fotos</b></div>`).join('')}</div>`;
+  const metas = [100, 500, 1000], n = metas.filter(m => s.total >= m).length, sig = metas[n];
+  $('vLogros').innerHTML = `<div class="logro">${'⭐'.repeat(n) || '☆'}<b>${s.total} fotos en total</b></div>
+    ${sig ? `<p>Te faltan <b>${sig - s.total}</b> para la siguiente estrella</p><progress max="${sig}" value="${s.total}"></progress>` : '<p>¡Tienes todas las estrellas!</p>'}
+    <p class="gris">⭐ 100 fotos · ⭐⭐ 500 · ⭐⭐⭐ 1000</p>`;
+}
+function grafica([antes, dia]) {
+  const max = Math.max(antes.env, dia.env, 1);
+  return `<h3>Enviadas: ${dia.env} · Impresas: ${dia.imp} · Pendientes: ${dia.env - dia.imp}</h3>`
+    + [['Día anterior', antes.env], ['Este día', dia.env]].map(([t, v]) =>
+      `<div class="barra"><span>${t}</span><div><i style="width:${100 * v / max}%"></i></div><b>${v}</b></div>`).join('');
 }
 
 function reducir(img, lado, calidad) {
@@ -248,55 +266,131 @@ function preparar(file) {
   return new Promise((ok, ko) => {
     const img = new Image(), url = URL.createObjectURL(file);
     img.onload = () => {
-      ok({ foto: reducir(img, 2000, .82), mini: reducir(img, 320, .6) });
+      ok({ foto: reducir(img, 1800, .8), mini: reducir(img, 320, .6) });
       URL.revokeObjectURL(url);
     };
     img.onerror = () => ko(new Error('No se pudo leer la foto'));
     img.src = url;
   });
 }
+function verCola() {
+  $('previas').innerHTML = cola.map(f => `<img src="${f.mini}" alt="Foto">`).join('');
+  $('confirmar').hidden = !cola.length; $('subir').hidden = !!cola.length;
+}
 async function elegir(input) {
-  if (!input.files[0]) return;
-  try {
-    ({ foto, mini } = await preparar(input.files[0]));
-    $('previa').src = foto; $('confirmar').hidden = false; $('subir').hidden = true;
-  } catch (e) { fallo(e); }
+  try { for (const f of input.files) cola.push(await preparar(f)); }
+  catch (e) { fallo(e); }
+  input.value = '';
+  verCola();
 }
-function limpiar() {
-  foto = mini = '';
-  document.querySelectorAll('input[type=file]').forEach(i => i.value = '');
-  $('confirmar').hidden = true; $('subir').hidden = false;
-}
+function limpiar() { cola = []; verCola(); }
 async function enviar(b) {
-  aviso('Enviando…');
-  if (await llamar('enviar', { foto, mini }, 'Foto enviada', b)) limpiar();
+  b.disabled = $('canc').disabled = true;
+  const total = cola.length;
+  try {
+    while (cola.length) {
+      b.textContent = total > 1 ? `Enviando ${total - cola.length + 1} de ${total}…` : 'Enviando…';
+      await api('enviar', cola[0]);
+      cola.shift(); verCola();
+    }
+    $('ok').hidden = false; setTimeout(() => $('ok').hidden = true, 1000);
+  } catch (e) { fallo(e); }
+  b.disabled = $('canc').disabled = false; b.textContent = 'Enviar';
+  cargar();
 }
 
+// Visor: rueda para ampliar, arrastrar para mover, doble clic para alternar
+function visor(id) {
+  const m = document.querySelector('.marco'), img = m && m.querySelector('img');
+  if (!img) return;
+  let z = 1, x = 0, y = 0, p = null;
+  const pintarFoto = () => {
+    const r = giros[id] || 0, t = r % 180;
+    img.style.width = (t ? m.clientHeight : m.clientWidth) + 'px';
+    img.style.height = (t ? m.clientWidth : m.clientHeight) + 'px';
+    img.style.transform = `translate(-50%,-50%) translate(${x}px,${y}px) scale(${z}) rotate(${r}deg)`;
+  };
+  const ampliar = (nz, ev) => {
+    const c = m.getBoundingClientRect(), px = ev.clientX - c.left - c.width / 2, py = ev.clientY - c.top - c.height / 2;
+    nz = Math.min(8, Math.max(1, nz));
+    x = nz === 1 ? 0 : px - (px - x) * nz / z; y = nz === 1 ? 0 : py - (py - y) * nz / z;
+    z = nz; pintarFoto();
+  };
+  m.onwheel = ev => { ev.preventDefault(); ampliar(z * (ev.deltaY < 0 ? 1.2 : 1 / 1.2), ev); };
+  m.ondblclick = ev => ampliar(z > 1 ? 1 : 3, ev);
+  m.onpointerdown = ev => { p = [ev.clientX - x, ev.clientY - y]; m.setPointerCapture(ev.pointerId); };
+  m.onpointermove = ev => { if (p && z > 1) { x = ev.clientX - p[0]; y = ev.clientY - p[1]; pintarFoto(); } };
+  m.onpointerup = m.onpointercancel = () => p = null;
+  m.girar = () => { giros[id] = ((giros[id] || 0) + 90) % 360; try { localStorage.setItem('giros', JSON.stringify(giros)); } catch (e) {} z = 1; x = y = 0; pintarFoto(); };
+  pintarFoto();
+}
+async function traer(id) {
+  return fotos[id] || (fotos[id] = await api('foto', { id }));
+}
 async function detalle(id) {
   const e = datos.envios.find(x => x.ID === id), ofi = datos.usuario.rol === 'oficina';
   const pend = e.Estado === 'Pendiente';
+  actual = id;
   $('dlg').className = 'visor';
-  $('dlg').innerHTML = `<div class="marco" data-id="${id}" onclick="this.classList.toggle('zoom')">
-    ${e.FotoID ? `<img src="${esc(fotos[id] || e.Mini)}" alt="Foto">` : 'Sin foto'}</div>
-    <div class="gris">${esc(e.Nombre)}, ${fecha(e.Fecha)}. Toca la foto para ampliar.</div>` + (ofi ? `
+  $('dlg').innerHTML = `<div class="marco" tabindex="0" autofocus>${e.FotoID ? `<img draggable="false" src="${esc(fotos[id] || e.Mini)}" alt="Foto">` : 'Sin foto'}</div>
+    <div class="fila"><button onclick="document.querySelector('.marco').girar?.()">⟳ Girar</button>` + (ofi ? `
+    <button onclick="mover(-1)">‹ Anterior</button><button onclick="mover(1)">Siguiente ›</button></div>
+    <div class="gris">${esc(e.Nombre)}, ${fecha(e.Fecha)}</div>
     <div class="fila"><input id="fT" inputmode="numeric" placeholder="Nº de plantilla" value="${esc(e.Titulo)}">
-    <button class="verde" onclick="guardar('${id}','${pend ? 'Impresa' : 'Pendiente'}',this)">${pend ? '✓ Etiqueta impresa' : 'Volver a pendiente'}</button></div>
+    <button class="verde" onclick="guardar('${id}','${pend ? 'Impresa' : 'Pendiente'}',this)">${pend ? '✓ Impresa y siguiente' : 'Volver a pendiente'}</button></div>
     <details><summary>Nota</summary><textarea id="fN">${esc(e.Nota)}</textarea></details>
     <div class="fila"><button onclick="guardar('${id}','',this)">Guardar</button>
     <button onclick="borrar('${id}',this)">Borrar</button><button onclick="$('dlg').close()">Cerrar</button></div>`
-    : `${numero(e)}<button class="big" onclick="$('dlg').close()">Cerrar</button>`);
-  $('dlg').showModal();
+    : `<button onclick="$('dlg').close()">Cerrar</button></div>${numero(e)}`);
+  if (!$('dlg').open) $('dlg').showModal();
+  document.querySelector('.marco').focus();
+  visor(id);
+  if (ofi) $('fT').onkeydown = ev => { if (ev.key === 'Enter' && pend) guardar(id, 'Impresa'); };
   try {
-    if (e.FotoID && !fotos[id]) {
-      fotos[id] = await api('foto', { id });
-      const img = document.querySelector(`.marco[data-id="${id}"] img`);
-      if (img) img.src = fotos[id];
+    if (e.FotoID) {
+      const src = await traer(id);
+      if (actual === id) document.querySelector('.marco img').src = src;
     }
+    const sig = ofi && datos.envios.find(x => x.ID === orden[orden.indexOf(id) + 1]);
+    if (sig && sig.FotoID) traer(sig.ID).catch(() => {});
     if (ofi && !e.Visto) await api('visto', { id });
   } catch (err) { fallo(err); }
 }
+function mover(paso) {
+  const e = datos.envios.find(x => x.ID === actual);
+  const numero = $('fT').value.trim(), nota = $('fN').value;
+  if (numero !== e.Titulo || nota !== e.Nota) {
+    e.Titulo = numero; e.Nota = nota;
+    api('guardar', { id: actual, numero, nota }).catch(fallo);
+  }
+  const otro = orden[orden.indexOf(actual) + paso];
+  if (otro) detalle(otro);
+}
 async function guardar(id, estado, b) {
-  if (await llamar('guardar', { id, estado, numero: $('fT').value.trim(), nota: $('fN').value }, 'Guardado', b)) $('dlg').close();
+  const e = datos.envios.find(x => x.ID === id);
+  const numero = $('fT').value.trim(), nota = $('fN').value, otro = orden[orden.indexOf(id) + 1];
+  if (b) b.disabled = true;
+  try {
+    await api('guardar', { id, estado, numero, nota });
+    Object.assign(e, { Titulo: numero, Nota: nota }, estado && { Estado: estado, Aviso: '' });
+    if (estado === 'Impresa' && otro) detalle(otro);
+    else { $('dlg').close(); aviso('Guardado'); }
+    cargar();
+  } catch (err) { fallo(err); if (b) b.disabled = false; }
+}
+document.addEventListener('keydown', ev => {
+  const paso = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+  if (!paso || !$('dlg').open || !$('fT') || $('dlg').className !== 'visor') return;
+  if (/INPUT|TEXTAREA/.test(ev.target.tagName) && ev.target.value) return;
+  ev.preventDefault(); mover(paso);
+});
+function tocar(id) {
+  if (!elegidas) return detalle(id);
+  elegidas.has(id) ? elegidas.delete(id) : elegidas.add(id);
+  pintar();
+}
+async function marcarVarias(b) {
+  if (await llamar('imprimir', { ids: [...elegidas] }, 'Marcadas como impresas', b)) { elegidas = null; pintar(); }
 }
 async function borrar(id, b) {
   if (confirm('¿Borrar este registro y su foto?') && await llamar('borrar', { id }, 'Borrado', b)) $('dlg').close();
